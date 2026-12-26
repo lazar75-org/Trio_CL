@@ -1,9 +1,14 @@
 name: 4. Build Trio
-run-name: Build Trio (${{ github.ref_name }})
+run-name: Build Trio (${{ github.ref_name }})${{ inputs.monthly_cycle && format(' [monthly {0}]', inputs.monthly_cycle) || '' }}
 on:
-  # No schedule: GitHub disables scheduled build workflows in forks. Start by hand.
+  # Monthly runs are dispatched by monthly_testflight.yml.
   # workflow_call and run_type "weekly" are kept for a future scheduled caller.
   workflow_dispatch:
+    inputs:
+      monthly_cycle:
+        description: Month assigned by the monthly TestFlight workflow
+        type: string
+        required: false
   workflow_call:
     inputs:
       run_type:
@@ -25,6 +30,7 @@ jobs:
     permissions:
       contents: write
     outputs:
+      BUILD_REF: ${{ steps.verify-upstream.outputs.build_ref }}
       NEW_COMMITS: ${{ steps.sync.outputs.has_new_commits }}
       IS_SECOND_IN_MONTH: ${{ steps.date-check.outputs.is_second_instance }}
 
@@ -162,6 +168,23 @@ jobs:
           upstream_sync_branch: ${{ env.UPSTREAM_BRANCH }}
           upstream_sync_repo: ${{ env.UPSTREAM_REPO }}
 
+      - name: Verify the monthly build includes current upstream code
+        id: verify-upstream
+        if: inputs.monthly_cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upstream_sha=$(gh api "repos/$UPSTREAM_REPO/commits/$UPSTREAM_BRANCH" --jq .sha)
+          build_ref=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET_BRANCH" --jq .sha)
+          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/$upstream_sha...$build_ref?per_page=1" --jq .behind_by)
+          if [[ "$behind" != '0' ]]; then
+            echo "::error::$TARGET_BRANCH is missing commits from $UPSTREAM_REPO/$UPSTREAM_BRANCH. Review the upstream sync before building."
+            exit 1
+          fi
+          echo "build_ref=$build_ref" >> "$GITHUB_OUTPUT"
+          echo "Build commit $build_ref includes upstream $UPSTREAM_REPO@$upstream_sha." >> "$GITHUB_STEP_SUMMARY"
+
       # Display a sample message based on the sync output var 'has_new_commits'
       - name: New commits found
         if: |
@@ -256,7 +279,7 @@ jobs:
         with:
           token: ${{ secrets.GH_PAT }}
           submodules: recursive
-          ref: ${{ env.TARGET_BRANCH }}
+          ref: ${{ needs.check_status.outputs.BUILD_REF || env.TARGET_BRANCH }}
 
       # Customize Trio: Use patches or download and apply patches from GitHub
       - name: Customize Trio
