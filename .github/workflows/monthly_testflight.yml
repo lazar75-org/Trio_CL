@@ -2,7 +2,7 @@ name: Monthly TestFlight build and runner retries
 
 on:
   schedule:
-    # UTC, with the first build due on the first Saturday.
+    # UTC. The first monthly build is due on the Saturday of the first full weekend.
     - cron: '37 10 * * 6'
     - cron: '47 4 * * 0'
     - cron: '31 10 * * 2'
@@ -59,11 +59,15 @@ jobs:
           async function runMonthlyBuild(config, { api, report }) {
             const { buildFile, upstream, weekday, now, preview, enabled } = config;
             const branch = 'main';
-            const earliest = '2027-01-02';
+            const earliest = '2027-02-06';
             const cycle = now.toISOString().slice(0, 7);
             const today = now.toISOString().slice(0, 10);
             const day = now.getUTCDate();
-            const firstDay = (month) => 1 + (weekday - new Date(month + '-01T00:00:00Z').getUTCDay() + 7) % 7;
+            const firstDay = (month) => {
+              const monthStart = new Date(month + '-01T00:00:00Z').getUTCDay();
+              const firstSaturday = 1 + (6 - monthStart + 7) % 7;
+              return firstSaturday + (weekday === 0 ? 1 : 0);
+            };
             const firstDate = (month) => month + '-' + String(firstDay(month)).padStart(2, '0');
             const workflow = '/actions/workflows/' + buildFile;
 
@@ -73,7 +77,7 @@ jobs:
               const forkOwner = config.repository.split('/')[0];
               const comparison = await api('/compare/' + upstreamOwner + ':main...' + forkOwner + ':main?per_page=1');
               const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
-              const upcoming = today < earliest ? firstDate('2027-01') : firstDate(day > firstDay(cycle) ? nextMonth : cycle);
+              const upcoming = today < earliest ? firstDate(earliest.slice(0, 7)) : firstDate(day > firstDay(cycle) ? nextMonth : cycle);
               report('Preview: next monthly start date (UTC) is ' + upcoming + '.');
               report('Build workflow: ' + build.state + '. Upstream commits missing: ' + comparison.behind_by + '.');
               if (build.state !== 'active') throw new Error('Enable the existing build workflow before scheduling builds.');
